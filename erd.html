@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>상담 만족도 ERD</title>
+<style>
+  body { font-family: "Malgun Gothic", system-ui, sans-serif; max-width: 960px; margin: 24px auto; padding: 0 16px; color: #1f2937; }
+  h1 { font-size: 20px; }
+  h2 { font-size: 16px; margin-top: 28px; }
+  .diagram { border: 1px solid #e5e7eb; border-radius: 8px; padding: 16px; overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { border: 1px solid #e5e7eb; padding: 8px 10px; text-align: left; font-size: 14px; }
+  th { background: #f3f4f6; }
+</style>
+</head>
+<body>
+<h1>상담 만족도 ERD</h1>
+<div class="diagram">
+<pre class="mermaid">
+erDiagram
+    customers ||--o{ support_tickets : "customer_id"
+    agents ||--o{ support_tickets : "agent_id"
+    support_tickets ||--o| csat_survey : "ticket_id"
+    customers ||--o{ csat_survey : "customer_id"
+
+    customers {
+        VARCHAR customer_id PK
+    }
+    agents {
+        VARCHAR agent_id PK
+    }
+    support_tickets {
+        VARCHAR ticket_id PK
+        VARCHAR customer_id FK
+        VARCHAR agent_id FK
+    }
+    csat_survey {
+        VARCHAR survey_id PK
+        VARCHAR ticket_id FK
+        VARCHAR customer_id FK
+        INTEGER csat "1~5점"
+    }
+</pre>
+</div>
+
+<h2>테이블마다 한 행이 뜻하는 것</h2>
+<table>
+  <tr><th>테이블</th><th>한 행 =</th><th>행 수</th></tr>
+  <tr><td>csat_survey</td><td>설문 1건</td><td>9,687</td></tr>
+  <tr><td>support_tickets</td><td>문의 1건</td><td>32,789</td></tr>
+  <tr><td>agents</td><td>상담원 1명</td><td>120</td></tr>
+  <tr><td>customers</td><td>고객 1명</td><td>50,000</td></tr>
+</table>
+
+<script src="https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.min.js"></script>
+<script>mermaid.initialize({ startOnLoad: true });</script>
+</body>
+</html>

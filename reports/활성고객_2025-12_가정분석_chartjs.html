@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>2025-12 활성 고객 가정 분석 (Chart.js)</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<style>
+  :root {
+    color-scheme: light;
+    --surface: #fcfcfb;
+    --card: #ffffff;
+    --line: #e4e3df;
+    --text: #0b0b0b;
+    --text-2: #52514e;
+    --text-3: #75746f;
+    --series: #2a78d6;
+    --series-soft: #cde2fb;
+    --series-deep: #104281;
+    --muted-bar: #b9b8b2;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      color-scheme: dark;
+      --surface: #1a1a19;
+      --card: #222221;
+      --line: #3a3a38;
+      --text: #f0efec;
+      --text-2: #c3c2b7;
+      --text-3: #a09f98;
+      --series: #3987e5;
+      --series-soft: #184f95;
+      --series-deep: #cde2fb;
+      --muted-bar: #5a5955;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--surface); color: var(--text);
+    font-family: "Pretendard", "Malgun Gothic", "Apple SD Gothic Neo", system-ui, sans-serif;
+    line-height: 1.65; font-size: 16px;
+  }
+  main { max-width: 880px; margin: 0 auto; padding: 40px 16px 80px; }
+  h1 { font-size: 28px; line-height: 1.3; margin: 0 0 8px; }
+  h2 { font-size: 20px; margin: 48px 0 8px; }
+  p, li { color: var(--text-2); }
+  .meta { color: var(--text-3); font-size: 14px; margin: 0 0 28px; }
+  .note {
+    border-left: 3px solid var(--series); background: var(--card);
+    padding: 12px 16px; margin: 20px 0; border-radius: 0 8px 8px 0; color: var(--text);
+  }
+  .note p { margin: 4px 0; color: var(--text); }
+  table { border-collapse: collapse; width: 100%; margin: 12px 0 8px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; font-size: 15px; }
+  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--text); font-weight: 600; background: transparent; }
+  td { color: var(--text-2); }
+  tr:last-child td { border-bottom: 0; }
+  .chart-card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px 12px 8px; margin: 12px 0; }
+  .chart-title { margin: 0 4px 2px; font-weight: 600; color: var(--text); font-size: 16px; }
+  .chart-sub { margin: 0 4px 6px; font-size: 14px; color: var(--text-3); }
+  .chart { width: 100%; }
+  .caption { font-size: 14px; color: var(--text-3); margin: 6px 4px 12px; }
+  .scroll { overflow-x: auto; }
+  code { background: var(--card); border: 1px solid var(--line); padding: 1px 6px; border-radius: 4px; font-size: 14px; }
+  @media (max-width: 560px) { h1 { font-size: 23px; } main { padding-top: 24px; } }
+  .cwrap { position: relative; width: 100%; }
+  .heat { border-collapse: separate; border-spacing: 2px; width: 100%; min-width: 620px; background: transparent; border: 0; }
+  .heat th { font-weight: 500; color: var(--text-2); font-size: 13px; text-align: center; padding: 6px 4px; border: 0; background: transparent; }
+  .heat th.rowh { text-align: left; white-space: nowrap; }
+  .heat td { text-align: center; padding: 14px 4px; border: 0; font-size: 13px; border-radius: 3px; }
+</style>
+</head>
+<body>
+<main>
+
+<h1>2025년 12월 활성 고객 수 — 정해야 하는 가정과 숫자의 변화 <span style="font-size:14px;color:var(--text-3);font-weight:400">· Chart.js 버전</span></h1>
+<p class="meta">데이터: <code>usage_monthly</code> · <code>customers</code> (가상 데이터) · 조회 시점 2025-12 기준 · 정의서 없음</p>
+
+<div class="note">
+  <p><strong>이 문서는 어느 정의가 맞는지 고르지 않습니다.</strong> 정의에 따라 12월 활성 고객 수가 어떻게 달라지는지, 어느 가정이 숫자를 가장 크게 바꾸는지만 보여줍니다.</p>
+  <p>범위는 <strong>37,561명 ~ 43,412명</strong>으로 차이가 5,851명(약 13.5%)입니다. 이 차이의 대부분은 «무엇을 하면 활성인가» 한 가지 가정에서 나옵니다.</p>
+</div>
+
+<h2>1. 정해야 하는 가정 세 가지</h2>
+<table>
+  <thead><tr><th>가정</th><th>정할 것</th><th>이 데이터로 고를 수 있는 선택지</th></tr></thead>
+  <tbody>
+    <tr><td><strong>A. 대상</strong></td><td>누구를 세는가</td><td>12월 신규 가입 587명을 넣을지 뺄지</td></tr>
+    <tr><td><strong>B. 활성 행동</strong></td><td>무엇을 하면 활성인가</td><td>사용 기록만 있으면 되는지 · 앱 로그인 N회 이상 · 데이터 사용량 하한</td></tr>
+    <tr><td><strong>C. 시점</strong></td><td>어느 시점 기준인가</td><td>12월 중 한 번이라도 · 12월 31일에 유지 중 (12월 중 해지한 고객 제외)</td></tr>
+  </tbody>
+</table>
+<p class="caption"><code>is_active</code> 열은 전 행이 true라서 «사용 기록 있음»과 같은 결과입니다. 활성 판단에 쓸 수 없습니다. 로그인 5회·10회, 데이터 5GB는 비교를 위해 제가 둔 예시 문턱값이며, 데이터에서 정해진 기준이 아닙니다.</p>
+
+<h2>2. 활성 행동 기준에 따른 12월 활성 고객 수</h2>
+<div class="chart-card">
+  <p class="chart-title">활성 행동 기준별 12월 활성 고객 수</p>
+  <p class="chart-sub">대상·시점은 «12월 중 한 번이라도 (신규·해지 포함)»로 고정 · 단위: 명</p>
+  <div class="cwrap" style="height:290px"><canvas id="chart-b"></canvas></div>
+</div>
+<p class="caption">로그인 1회에서 5회로 올리면 약 400명이 빠지지만, 5회에서 10회로 올리면 약 4,900명이 한꺼번에 빠집니다. 로그인 횟수가 10회 근처에서 크게 갈립니다. 막대는 0에서 시작합니다.</p>
+
+<h2>3. 대상과 시점에 따른 변화</h2>
+<div class="chart-card">
+  <p class="chart-title">대상·시점 기준별 12월 활성 고객 수</p>
+  <p class="chart-sub">활성 행동은 «12월 사용 기록 있음»으로 고정 · 단위: 명</p>
+  <div class="cwrap" style="height:250px"><canvas id="chart-ac"></canvas></div>
+</div>
+<p class="caption">12월 31일 해지 25명은 «12월 중 한 번이라도»와 «신규 제외»에는 들어가고 «12/31 유지»에서는 빠집니다. 12월 해지자 690명 중 668명은 12월 사용 기록이 있고 22명은 없습니다.</p>
+
+<h2>4. 전체 조합</h2>
+<div class="chart-card">
+  <p class="chart-title">활성 행동 × 시점·대상 조합별 12월 활성 고객 수</p>
+  <p class="chart-sub">진한 칸일수록 많음 · 단위: 명 · Chart.js에는 히트맵이 없어 HTML 표로 그렸습니다</p>
+  <div class="scroll"><div id="heat"></div></div>
+</div>
+<p class="caption">세로로 내려가면(활성 행동 변경) 값이 크게 바뀌고, 가로로 가면(시점·대상 변경) 조금씩만 바뀝니다. 로그인 10회 이상 행에서는 가로 변화가 더 작습니다. 12월 해지자는 로그인이 거의 없어서, 이 기준에서는 해지자 포함 여부가 사실상 영향이 없습니다(13명).</p>
+
+<h2>5. 숫자를 가장 크게 바꾸는 가정</h2>
+<div class="chart-card">
+  <p class="chart-title">가정별로 12월 숫자를 움직이는 폭</p>
+  <p class="chart-sub">기준 «사용 기록 있음 · 12월 중 한 번이라도» (43,412명)에서 한 가지만 바꿀 때 줄어드는 인원 · 단위: 명</p>
+  <div class="cwrap" style="height:250px"><canvas id="chart-effect"></canvas></div>
+</div>
+<p class="caption">B는 문턱값을 어디에 두느냐에 따라 값이 다릅니다. 여기서는 로그인 10회 이상으로 바꾼 경우를 비교했습니다. 로그인 1회 이상이면 5명, 5회 이상이면 405명만 줄어듭니다.</p>
+
+<div class="note">
+  <p><strong>보고서에 쓰기 전에 정할 것:</strong> «활성 행동 기준»(무엇을 하면 활성인가)과 그 문턱값을 먼저 정해야 합니다. 시점(C)과 대상(A)은 그다음입니다. 정해지면 정의서(<code>metrics/활성_고객.json</code>)를 만들고, 보고서 첫 줄에 정의서 id를 적습니다.</p>
+</div>
+
+<h2>데이터 표 (그래프 값 원본)</h2>
+<div class="scroll">
+<table>
+  <thead>
+    <tr><th>활성 행동 기준</th><th>① 12월 중 한 번이라도</th><th>② 12/31 유지</th><th>③ 신규 제외</th><th>④ 12/31 유지 + 신규 제외</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>12월 사용 기록 있음 (<code>is_active</code> 동일)</td><td>43,412</td><td>42,744</td><td>42,825</td><td>42,157</td></tr>
+    <tr><td>앱 로그인 1회 이상</td><td>43,407</td><td>42,744</td><td>42,820</td><td>42,157</td></tr>
+    <tr><td>앱 로그인 5회 이상 (예시)</td><td>43,007</td><td>42,672</td><td>42,421</td><td>42,086</td></tr>
+    <tr><td>앱 로그인 10회 이상 (예시)</td><td>38,092</td><td>38,079</td><td>37,574</td><td>37,561</td></tr>
+    <tr><td>데이터 5GB 이상 (예시)</td><td>39,118</td><td>38,524</td><td>38,583</td><td>37,989</td></tr>
+  </tbody>
+</table>
+</div>
+
+</main>
+
+<script>
+(function () {
+  var fmt = function (n) { return n.toLocaleString("ko-KR"); };
+  var DATA = {
+    rules: ["12월 사용 기록 있음", "앱 로그인 1회 이상", "앱 로그인 5회 이상", "앱 로그인 10회 이상", "데이터 5GB 이상"],
+    cols: ["① 12월 중 한 번이라도", "② 12/31 유지", "③ 신규 제외", "④ 12/31 유지 + 신규 제외"],
+    matrix: [
+      [43412, 42744, 42825, 42157],
+      [43407, 42744, 42820, 42157],
+      [43007, 42672, 42421, 42086],
+      [38092, 38079, 37574, 37561],
+      [39118, 38524, 38583, 37989]
+    ]
+  };
+  function css(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
+
+  // Chart.js에는 막대 끝 숫자 표시가 기본으로 없어서 작은 플러그인으로 직접 그린다
+  var valueLabels = {
+    id: "valueLabels",
+    afterDatasetsDraw: function (chart, args, opts) {
+      var ctx = chart.ctx, meta = chart.getDatasetMeta(0), data = chart.data.datasets[0].data;
+      ctx.save();
+      ctx.fillStyle = css("--text"); ctx.font = "13px " + getComputedStyle(document.body).fontFamily;
+      ctx.textBaseline = "middle"; ctx.textAlign = "left";
+      meta.data.forEach(function (bar, i) { ctx.fillText((opts.prefix || "") + fmt(data[i]) + (opts.suffix || ""), bar.x + 6, bar.y); });
+      ctx.restore();
+    }
+  };
+
+  var charts = {};
+  function hbar(id, labels, values, max, colors, labelOpts) {
+    if (charts[id]) { charts[id].destroy(); }
+    charts[id] = new Chart(document.getElementById(id), {
+      type: "bar",
+      data: { labels: labels, datasets: [{ data: values, backgroundColor: colors, borderRadius: 4, barPercentage: 0.7, categoryPercentage: 0.9 }] },
+      options: {
+        indexAxis: "y", responsive: true, maintainAspectRatio: false, animation: false,
+        layout: { padding: { right: 70 } },
+        scales: {
+          x: { min: 0, max: max, grid: { color: css("--line") }, border: { display: false },
+               ticks: { color: css("--text-2"), callback: function (v) { return fmt(v); } } },
+          y: { grid: { display: false }, border: { display: false }, ticks: { color: css("--text-2"), font: { size: 13 } } }
+        },
+        plugins: {
+          legend: { display: false },
+          valueLabels: labelOpts || {},
+          tooltip: { callbacks: { label: function (c) { return (labelOpts && labelOpts.prefix || "") + fmt(c.parsed.x) + "명"; } } }
+        }
+      },
+      plugins: [valueLabels]
+    });
+  }
+
+  // 히트맵: Chart.js 기본 기능에 없어서 HTML 표로 만든다 (색은 파란 한 가지 색의 진하기)
+  function mix(a, b, t) { return a.map(function (v, i) { return Math.round(v + (b[i] - v) * t); }); }
+  function heat() {
+    var lo = [205, 226, 251], mid = [85, 152, 231], hi = [16, 66, 129], zmin = 37000, zmax = 43500;
+    var h = '<table class="heat"><thead><tr><th></th>' + DATA.cols.map(function (c) { return "<th>" + c + "</th>"; }).join("") + "</tr></thead><tbody>";
+    DATA.matrix.forEach(function (row, i) {
+      h += '<tr><th class="rowh">' + DATA.rules[i] + "</th>";
+      row.forEach(function (v) {
+        var t = (v - zmin) / (zmax - zmin), c = t < 0.5 ? mix(lo, mid, t / 0.5) : mix(mid, hi, (t - 0.5) / 0.5);
+        h += '<td style="background:rgb(' + c.join(",") + ");color:" + (t > 0.55 ? "#fff" : "#0b0b0b") + '">' + fmt(v) + "</td>";
+      });
+      h += "</tr>";
+    });
+    document.getElementById("heat").innerHTML = h + "</tbody></table>";
+  }
+
+  function render() {
+    var s = css("--series"), m = css("--muted-bar");
+    hbar("chart-b", DATA.rules, DATA.matrix.map(function (r) { return r[0]; }), 52000, s, { suffix: "" });
+    hbar("chart-ac",
+      ["① 12월 중 한 번이라도 (신규·해지 포함)", "③ 신규 가입 제외", "② 12/31 유지 (해지자 제외)", "④ 12/31 유지 + 신규 제외"],
+      [43412, 42825, 42744, 42157], 52000, s, {});
+    heat();
+    hbar("chart-effect",
+      ["B. 활성 행동 (로그인 10회 이상으로)", "C. 시점 (12/31 유지로)", "A. 대상 (신규 제외로)"],
+      [5320, 668, 587], 6600, [s, m, m], { prefix: "−", suffix: "명" });
+  }
+  render();
+  window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", render);
+})();
+</script>
+</body>
+</html>
