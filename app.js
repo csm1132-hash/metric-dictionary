@@ -11,6 +11,8 @@
  *   rejected  버린 정의 — 이름 · SQL · 버린 이유. 같은 달 숫자를 나란히 보여 준다
  *   inputs · formula   derived 일 때: 다른 지표의 id 와 계산식 (예: a / b)
  *
+ * 대시보드 탭: 어떤 지표를 위에 크게 두고 어떤 지표를 월별 추이로 볼지는 dashboard.json 이 정한다(지표 id 목록).
+ *
  * DuckDB-WASM 이 브라우저 안에서 parquet 을 읽는다. 실행하는 SQL은 전부 «읽기 전용» 검사를 거친다.
  */
 import * as duckdb from "https://cdn.jsdelivr.net/npm/@duckdb/duckdb-wasm@1.32.0/+esm";
@@ -172,6 +174,7 @@ async function seriesOf(id, stack = []) {
   } catch (err) {
     res.error = err.message;
   }
+  res.done = true;
   return res;
 }
 
@@ -321,20 +324,235 @@ function renderLineage() {
   $("#lineage").innerHTML = `<div class="scroll"><svg class="lin" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="테이블에서 지표로 가는 계보">${edges}${nodes.join("")}</svg></div>`;
 }
 
+// ── 대시보드 ─────────────────────────────────────────
+// 위에는 «이번 달 값 + 전월 대비 + 12개월 선»을 크게, 아래에는 월별 추이를 둔다.
+// 추이는 기준월과 상관없이 항상 12개월 전체를 보여 주고, 기준월은 «지금 달»만 표시한다.
+async function loadDashboard() {
+  try {
+    const r = await fetch("dashboard.json", { cache: "no-store" });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    S.dash = await r.json();
+  } catch (err) {
+    S.dash = null;
+    S.dashError = `dashboard.json 을 읽지 못했습니다: ${err.message}`;
+  }
+}
+
+function niceStep(range, n) {
+  const raw = range / n, p = Math.pow(10, Math.floor(Math.log10(raw))), f = raw / p;
+  return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * p;
+}
+function niceAxis(lo, hi, zero) {
+  if (zero) lo = Math.min(lo, 0);
+  if (hi <= lo) hi = lo + 1;
+  const step = niceStep(hi - lo, 3);
+  const a = Math.floor(lo / step + 1e-9) * step, b = Math.ceil(hi / step - 1e-9) * step;
+  const ticks = [];
+  for (let k = 0, v = a; v <= b + step * 1e-6; k++, v = a + k * step) ticks.push(v);
+  return { lo: a, hi: b, step, ticks };
+}
+function tickFmt(ax) {
+  const top = Math.max(Math.abs(ax.lo), Math.abs(ax.hi));
+  const [div, suf] = top >= 1e8 ? [1e8, "억"] : top >= 1e4 ? [1e4, "만"] : [1, ""];
+  const dec = Math.min(3, Math.max(0, Math.ceil(-Math.log10(ax.step / div) - 1e-9)));
+  return v => (v / div).toLocaleString("ko-KR", { minimumFractionDigits: dec, maximumFractionDigits: dec }) + suf;
+}
+
+const isLoading = s => !s || (!s.done && !s.error);
+
+// 전월 대비: 비율(%) 지표는 %p 차이, 그 밖의 지표는 % 변화와 차이. 좋고 나쁨은 정의서에 없으므로 색으로 판단하지 않는다.
+function deltaHtml(m, s) {
+  const i = MONTHS.indexOf(S.month);
+  if (i < 1) return `<span class="dl muted">전월 비교 없음 — 데이터가 ${MONTHS[0]}부터 시작합니다</span>`;
+  const a = s.months[MONTHS[i]]?.value, b = s.months[MONTHS[i - 1]]?.value;
+  if (a == null || b == null) return `<span class="dl muted">전월 비교 불가 — 전월 값이 없거나 표시 안 함</span>`;
+  const d = a - b, dec = decimalsOf(m), unit = unitOf(m);
+  const abs = x => Math.abs(x).toLocaleString("ko-KR", { minimumFractionDigits: dec, maximumFractionDigits: dec });
+  if (Number(Math.abs(d).toFixed(dec)) === 0) return `<span class="dl"><b>변화 없음</b></span><span class="dl muted">전월(${MONTHS[i - 1]}) 대비</span>`;
+  const up = d > 0, sign = up ? "+" : "−";
+  const main = unit === "%" ? `${abs(d)}%p` : b === 0 ? `${abs(d)}${unit}` : `${Math.abs(d / b * 100).toFixed(1)}%`;
+  const extra = unit === "%" || b === 0 ? "" : ` (${sign}${abs(d)}${unit})`;
+  return `<span class="dl"><b>${up ? "▲" : "▼"} ${main}</b>${extra}</span><span class="dl muted">전월(${MONTHS[i - 1]}) 대비</span>`;
+}
+
+function valueText(m, s, mo) {
+  const c = s.months[mo];
+  if (!c) return "값 없음";
+  if (c.hidden) return "표시 안 함 (최소 표본 미만)";
+  return c.value == null ? "값 없음" : `${fmt(c.value, m)}${unitOf(m)}`;
+}
+
+// 12개월 그림 하나. form: "line" | "bar", tile: 타일 안의 작은 선(축 없음)
+function chartSvg(m, s, form, tile) {
+  const vals = MONTHS.map(mo => s.months[mo]?.value);
+  const nums = vals.filter(v => v != null);
+  if (!nums.length) return `<p class="muted small">표시할 값이 없습니다.</p>`;
+  const W = tile ? 220 : 460, H = tile ? 56 : 210;
+  const L = tile ? 4 : 58, R = tile ? 6 : 10, T = tile ? 6 : 10, B = tile ? 6 : 26;
+  const bar = form === "bar" && !tile;
+  let ax;
+  if (tile) { const lo = Math.min(...nums), hi = Math.max(...nums); ax = { lo, hi: hi === lo ? lo + 1 : hi, ticks: [] }; }
+  else ax = niceAxis(Math.min(...nums), Math.max(...nums), bar);
+  const step = (W - L - R) / 12, cx = i => L + step * (i + 0.5);
+  const y = v => T + (1 - (v - ax.lo) / (ax.hi - ax.lo)) * (H - T - B);
+  const cur = MONTHS.indexOf(S.month), f1 = n => n.toFixed(1);
+  const fmtTick = tile ? null : tickFmt(ax);
+  const grid = ax.ticks.map(t => `<line class="g" x1="${L}" x2="${W - R}" y1="${f1(y(t))}" y2="${f1(y(t))}"/><text class="t" x="${L - 6}" y="${f1(y(t) + 4)}" text-anchor="end">${esc(fmtTick(t))}</text>`).join("");
+  const xs = tile ? "" : MONTHS.map((_, i) => `<text class="t" x="${f1(cx(i))}" y="${H - 8}" text-anchor="middle">${i + 1}월</text>`).join("");
+  let marks = "";
+  if (bar) {
+    const bw = Math.min(24, step * 0.6), y0 = y(0);
+    marks = vals.map((v, i) => {
+      if (v == null || y0 - y(v) < 0.5) return "";
+      const x = cx(i) - bw / 2, yt = y(v), r = Math.min(4, bw / 2, y0 - yt);
+      return `<path class="bar${i === cur ? " cur" : ""}" data-i="${i}" d="M${f1(x)},${f1(y0)}V${f1(yt + r)}Q${f1(x)},${f1(yt)} ${f1(x + r)},${f1(yt)}H${f1(x + bw - r)}Q${f1(x + bw)},${f1(yt)} ${f1(x + bw)},${f1(yt + r)}V${f1(y0)}Z"/>`;
+    }).join("");
+  } else {
+    const pts = vals.map((v, i) => v == null ? null : `${f1(cx(i))},${f1(y(v))}`).filter(Boolean).join(" ");
+    const cv = vals[cur];
+    marks = `<polyline class="pl" points="${pts}"/>${cv == null ? "" : `<circle class="cd" cx="${f1(cx(cur))}" cy="${f1(y(cv))}" r="4"/>`}`;
+  }
+  const hover = (bar ? "" : `<line class="xh" x1="0" x2="0" y1="${T}" y2="${H - B}"/><circle class="hd" r="4" cx="0" cy="0"/>`)
+    + MONTHS.map((mo, i) => `<rect class="hit" data-i="${i}" data-x="${f1(cx(i))}" ${vals[i] == null ? "" : `data-y="${f1(y(vals[i]))}"`} data-v="${esc(valueText(m, s, mo))}" data-l="${esc(`${mo} · ${m.name}`)}" x="${f1(L + step * i)}" y="${T}" width="${f1(step)}" height="${H - T - B}"/>`).join("");
+  return `<svg class="plot" viewBox="0 0 ${W} ${H}" tabindex="0" role="img" aria-label="${esc(`${m.name} 월별 추이. 왼쪽 오른쪽 화살표 키로 월을 옮깁니다. 값은 아래 표로도 볼 수 있습니다.`)}">${grid}${xs}${marks}${hover}</svg>`;
+}
+
+function tileHtml(id) {
+  const m = S.byId[id];
+  if (!m) return `<article class="tile miss"><b>${esc(id)}</b><span class="small">dashboard.json 에 적힌 지표가 사전에 없습니다.</span></article>`;
+  const s = S.series[id], cur = s?.months[S.month];
+  const head = `<div class="tn">${esc(m.name)}${derivedTag(m)}</div>`;
+  let body;
+  if (s?.error) body = `<div class="tv none">계산 못 함</div><div class="tsub">${esc(s.error)}</div>`;
+  else if (isLoading(s) || !cur) body = `<div class="tv none">계산 중…</div>`;
+  else if (cur.hidden) body = `<div class="tv none">표시 안 함</div><div class="tsub">분모 ${cur.den?.toLocaleString("ko-KR") ?? "—"} — 최소 표본 ${m.elements.min_sample.value.toLocaleString("ko-KR")} 미만</div>`;
+  else {
+    let sub = "";
+    if (m.kind === "derived" && cur.parts && m.formula) {
+      sub = m.formula.replace(/[a-z_][a-z0-9_]*/gi, k => { const im = S.byId[m.inputs?.[k]]; return im && cur.parts[k] != null ? `${fmt(cur.parts[k], im)}${unitOf(im)}` : k; }).replace(/\//g, "÷").replace(/\*/g, "×");
+    } else if (cur.den != null) sub = `${cur.num.toLocaleString("ko-KR")} ÷ ${cur.den.toLocaleString("ko-KR")}`;
+    body = `<div class="tv">${fmt(cur.value, m)}<small>${esc(unitOf(m))}</small></div><div class="tsub">${esc(sub)}</div>`
+      + `<div class="tdelta">${deltaHtml(m, s)}</div>${chartSvg(m, s, "line", true)}`;
+  }
+  return `<article class="tile" data-id="${esc(id)}">${head}${body}<a class="tlink" href="#" data-open="${esc(id)}">정의서 보기 ›</a></article>`;
+}
+
+function trendHtml(t) {
+  const m = S.byId[t.id];
+  if (!m) return `<section class="trend"><b>${esc(t.id)}</b><p class="small" style="color:var(--bad)">dashboard.json 에 적힌 지표가 사전에 없습니다.</p></section>`;
+  const s = S.series[t.id];
+  const inner = s?.error ? `<p class="muted small">계산 못 함 — ${esc(s.error)}</p>`
+    : isLoading(s) ? `<p class="muted small">계산 중…</p>` : chartSvg(m, s, t.form === "bar" ? "bar" : "line", false);
+  return `<section class="trend"><div class="trh"><b>${esc(m.name)}</b><span class="muted small">${esc(unitOf(m))} · 월별</span></div>${inner}</section>`;
+}
+
+function tableTwin() {
+  const ids = [...(S.dash.headline || []), ...(S.dash.trends || []).map(t => t.id)].filter((id, i, a) => S.byId[id] && a.indexOf(id) === i);
+  const head = ids.map(id => `<th>${esc(S.byId[id].name)}<br><span class="muted">${esc(unitOf(S.byId[id]))}</span></th>`).join("");
+  const rows = MONTHS.map(mo => `<tr${mo === S.month ? ' class="cur"' : ""}><th>${mo}</th>${ids.map(id => {
+    const c = S.series[id]?.months[mo];
+    return `<td class="n">${c?.hidden ? "표시 안 함" : fmt(c?.value, S.byId[id])}</td>`;
+  }).join("")}</tr>`).join("");
+  return `<details class="tview"><summary>월별 값을 표로 보기</summary><div class="scroll"><table><thead><tr><th>월</th>${head}</tr></thead><tbody>${rows}</tbody></table></div></details>`;
+}
+
+function renderDashboard() {
+  const box = $("#dashboard");
+  hideTip(S.activeSvg);
+  S.activeSvg = null;
+  if (!S.dash) { box.innerHTML = `<p class="muted">${esc(S.dashError || "불러오는 중…")}</p>`; return; }
+  const openTable = box.querySelector(".tview")?.open;
+  box.innerHTML = `<div class="dash-head"><h3>${S.month} 기준</h3><span class="muted small">위쪽 숫자는 기준월 값, 아래 추이는 항상 ${MONTHS[0]} ~ ${MONTHS[11]} 12개월입니다. 위 기준월을 바꾸면 함께 바뀝니다.</span></div>
+    <div class="tiles">${(S.dash.headline || []).map(tileHtml).join("")}</div>
+    <h3 class="dash-sec">월별 추이</h3>
+    <div class="trends">${(S.dash.trends || []).map(trendHtml).join("")}</div>
+    ${tableTwin()}`;
+  if (openTable) box.querySelector(".tview").open = true;
+}
+
+// 마우스를 올리거나 키보드로 그림에 초점을 두면 그 달의 값을 말풍선으로 보여 준다 (값은 표로도 볼 수 있다)
+function placeTip(x, y) {
+  const t = $("#tip"), w = t.offsetWidth, h = t.offsetHeight;
+  let left = x + 12, top = y - h - 12;
+  if (left + w > innerWidth - 8) left = x - w - 12;
+  if (top < 8) top = y + 16;
+  t.style.left = `${Math.max(8, left)}px`;
+  t.style.top = `${top}px`;
+}
+function hideTip(svg) {
+  $("#tip").hidden = true;
+  svg?.querySelectorAll(".xh.on, .hd.on").forEach(e => e.classList.remove("on"));
+  svg?.querySelectorAll(".bar.hot").forEach(e => e.classList.remove("hot"));
+}
+function showAt(svg, i, ev) {
+  const hit = svg.querySelector(`.hit[data-i="${i}"]`);
+  if (!hit) return;
+  if (S.activeSvg && S.activeSvg !== svg) hideTip(S.activeSvg);
+  S.activeSvg = svg;
+  svg.dataset.k = i;
+  svg.querySelectorAll(".bar.hot").forEach(e => e.classList.remove("hot"));
+  svg.querySelector(`.bar[data-i="${i}"]`)?.classList.add("hot");
+  const xh = svg.querySelector(".xh"), hd = svg.querySelector(".hd");
+  if (xh) { xh.setAttribute("x1", hit.dataset.x); xh.setAttribute("x2", hit.dataset.x); xh.classList.add("on"); }
+  if (hd) {
+    if (hit.dataset.y) { hd.setAttribute("cx", hit.dataset.x); hd.setAttribute("cy", hit.dataset.y); hd.classList.add("on"); }
+    else hd.classList.remove("on");
+  }
+  const t = $("#tip");
+  const v = document.createElement("b"), l = document.createElement("span");
+  v.textContent = hit.dataset.v;
+  l.textContent = hit.dataset.l;
+  t.replaceChildren(v, l);
+  t.hidden = false;
+  const b = hit.getBoundingClientRect();
+  placeTip(ev ? ev.clientX : b.left + b.width / 2, ev ? ev.clientY : b.top);
+}
+
+const TABS = ["dashboard", "cards", "lineage"];
+function selectTab(name) {
+  document.querySelectorAll(".tabs button").forEach(x => x.setAttribute("aria-selected", String(x.dataset.tab === name)));
+  for (const t of TABS) $(`#tab-${t}`).hidden = t !== name;
+  if (name !== "dashboard") { hideTip(S.activeSvg); S.activeSvg = null; }
+}
+
 // ── 시작 ─────────────────────────────────────────────
-document.querySelectorAll(".tabs button").forEach(b => b.addEventListener("click", () => {
-  document.querySelectorAll(".tabs button").forEach(x => x.setAttribute("aria-selected", String(x === b)));
-  $("#tab-cards").hidden = b.dataset.tab !== "cards";
-  $("#tab-lineage").hidden = b.dataset.tab !== "lineage";
-}));
+document.querySelectorAll(".tabs button").forEach(b => b.addEventListener("click", () => selectTab(b.dataset.tab)));
+document.addEventListener("pointermove", ev => {
+  const hit = ev.target.closest?.(".hit");
+  if (hit) showAt(hit.ownerSVGElement, Number(hit.dataset.i), ev);
+  else if (S.activeSvg && document.activeElement !== S.activeSvg) { hideTip(S.activeSvg); S.activeSvg = null; }
+});
+document.documentElement.addEventListener("pointerleave", () => { if (document.activeElement !== S.activeSvg) { hideTip(S.activeSvg); S.activeSvg = null; } });
+document.addEventListener("focusin", ev => {
+  const svg = ev.target.closest?.("svg.plot");
+  if (svg) showAt(svg, Number(svg.dataset.k ?? MONTHS.indexOf(S.month)), null);
+});
+document.addEventListener("focusout", ev => { const svg = ev.target.closest?.("svg.plot"); if (svg) { hideTip(svg); if (S.activeSvg === svg) S.activeSvg = null; } });
+document.addEventListener("keydown", ev => {
+  const svg = ev.target.closest?.("svg.plot");
+  const d = ev.key === "ArrowRight" ? 1 : ev.key === "ArrowLeft" ? -1 : 0;
+  if (!svg || !d) return;
+  ev.preventDefault();
+  showAt(svg, Math.min(11, Math.max(0, Number(svg.dataset.k ?? MONTHS.indexOf(S.month)) + d)), null);
+});
+document.addEventListener("click", ev => {
+  const a = ev.target.closest?.("[data-open]");
+  if (!a) return;
+  ev.preventDefault();
+  selectTab("cards");
+  const d = document.querySelector(`.mcard[data-id="${CSS.escape(a.dataset.open)}"]`);
+  if (d) { d.open = true; d.scrollIntoView({ block: "start" }); }
+});
 $("#month").innerHTML = MONTHS.map(m => `<option value="${m}"${m === S.month ? " selected" : ""}>${m}</option>`).join("");
-$("#month").addEventListener("change", e => { S.month = e.target.value; renderCards(); });
+$("#month").addEventListener("change", e => { S.month = e.target.value; renderCards(); renderDashboard(); });
 
 (async () => {
   try {
     S.schema = await (await fetch("schema.json")).json();
     await loadMetrics();
+    await loadDashboard();
     renderCards();
+    renderDashboard();
     $("#engine").textContent = "데이터 엔진 준비 중…";
     await startEngine();
     let done = 0;
@@ -342,6 +560,7 @@ $("#month").addEventListener("change", e => { S.month = e.target.value; renderCa
       $("#engine").textContent = `계산 중 — ${m.name} (${++done}/${S.metrics.length})`;
       await seriesOf(m.id);
       renderCards();
+      renderDashboard();
     }
     renderLineage();
     $("#engine").textContent = `준비됨 · 지표 ${S.metrics.length}개 · 불러온 테이블 ${S.loaded.size}개`;

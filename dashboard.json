@@ -1,0 +1,12 @@
+{
+  "headline": [
+    "revenue_per_customer",
+    "month_end_retained_customers",
+    "active_customer_ratio",
+    "csat_satisfaction_rate"
+  ],
+  "trends": [
+    { "id": "new_customers", "form": "bar" },
+    { "id": "monthly_billing_total", "form": "line" }
+  ]
+}

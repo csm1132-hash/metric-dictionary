@@ -5,7 +5,7 @@
   "kind": "base",
   "unit": "%",
   "elements": {
-    "numerator": "그 달 앱 로그인(app_login_count)이 8회 이상인 고객 수",
+    "numerator": "그 달 앱 로그인(app_login_count)이 5회 이상인 고객 수",
     "denominator": "그 달 마지막 날에 가입 상태인 고객 (월말 유지 고객)",
     "period": "월 단위",
     "filter": "없음(전체)",
